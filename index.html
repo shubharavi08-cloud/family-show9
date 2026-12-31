@@ -249,6 +249,7 @@ header h1 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}header
 </section>
 </main>
 <div class="modal hide" id="modal"><div class="sheet" id="sheet"></div></div>
+<script src="peerjs.min.js"></script>
 <script src="config.js"></script>
 <script>
 "use strict";
@@ -505,8 +506,35 @@ $('bBoard').onclick=function(){peek('<h2>📝 Scoreboard</h2>'+tableHtml()+'<p c
 
 // ---------- live play: the host phone holds the game, others send their moves ----------
 function isGuest(){return !!(NET&&NET.guest)}
+// phones connect straight to the host phone; the PeerJS server only introduces them
+function peerOpen(code,onMsg,opts){
+  var id='show9fam-'+code,guest=NET.guest,peer,link=null,conns=[];
+  function revive(){setTimeout(function(){if(peer.destroyed)start();else if(peer.disconnected)peer.reconnect()},1500)}
+  function dial(){
+    if(!guest||peer.destroyed||peer.disconnected||(link&&(link.open||Date.now()-link.born<6000)))return;
+    if(link)link.close();
+    var c=link=peer.connect(id,{reliable:true});c.born=Date.now();
+    c.on('data',onMsg);c.on('close',function(){if(link===c)link=null});
+  }
+  function start(){
+    peer=guest?new Peer(opts):new Peer(id,opts);
+    peer.on('open',dial);peer.on('disconnected',revive);peer.on('close',revive);
+    peer.on('error',function(){});
+    if(!guest)peer.on('connection',function(c){
+      conns.push(c);
+      c.on('data',function(m){if(m&&typeof m.pid==='string')c.pid=m.pid;onMsg(m)});
+      c.on('close',function(){conns=conns.filter(function(x){return x!==c})});
+    });
+  }
+  start();if(guest)setInterval(dial,2000);
+  return{send:function(m){
+    if(guest){if(link&&link.open)link.send(m);return}
+    conns.forEach(function(c){if(c.open&&(!m.to||m.to===c.pid))c.send(m)});
+  }};
+}
 function netOpen(code,onMsg){
   var cfg=window.S9CFG;
+  if(cfg.peer)return peerOpen(code,onMsg,cfg.opts||{});
   if(cfg.local){var bc=new BroadcastChannel('s9-'+code);bc.onmessage=function(e){onMsg(e.data)};return{send:function(m){bc.postMessage(m)}}}
   var ws,ref=0,up=false,topic='realtime:show9-'+code;
   function raw(t,ev,pl){if(ws&&ws.readyState===1)ws.send(JSON.stringify({topic:t,event:ev,payload:pl,ref:String(++ref)}))}
@@ -588,7 +616,7 @@ function join(code){
   NET.tx=netOpen(code,guestMsg);
   NET.act=function(a){a.t='act';a.pid=NET.pid;NET.tx.send(a)};
   function hello(){NET.tx.send({t:'join',pid:NET.pid,name:name})}
-  setTimeout(hello,300);NET.beat=setInterval(function(){if(Date.now()-(NET.heard||0)>4500)hello()},2000);
+  setTimeout(hello,300);NET.beat=setInterval(function(){if(!NET.started||Date.now()-(NET.heard||0)>4500)hello()},2000);
   lobby();
 }
 function okCard(c){return !!c&&typeof c.id==='number'&&(c.r==='JK'?c.s==='🃏':RANKS.indexOf(c.r)>=0&&SUITS.indexOf(c.s)>=0)}

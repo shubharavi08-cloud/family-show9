@@ -1,1 +1,2 @@
-/* Live play settings. Empty = computer play only. */
+/* Live play: phones connect to each other through PeerJS. */
+window.S9CFG={peer:true};
